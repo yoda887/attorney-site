@@ -1,0 +1,77 @@
+# Temporary, read-only server diagnostics. Does not deploy anything.
+# The repository is public, so the output is encrypted on the server and
+# only ciphertext appears in the Actions log.
+name: Server diagnostics (read-only)
+
+on:
+  push:
+    branches:
+      - 'claude/peaceful-archimedes-25k9p8'
+    paths:
+      - '.github/workflows/server-diagnostics.yml'
+
+permissions: {}
+
+jobs:
+  diagnostics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Collect diagnostics via SSH
+        uses: appleboy/ssh-action@v1.0.0
+        with:
+          host: 94.130.111.231
+          username: root
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          script: |
+            DIAG_CERT='-----BEGIN CERTIFICATE-----
+            MIID/zCCAmegAwIBAgIUDtfJN3yIRR3m/L+7WMjhHP2fDb8wDQYJKoZIhvcNAQEL
+            BQAwDzENMAsGA1UEAwwEZGlhZzAeFw0yNjEyMjgxNTU5NTlaFw0yNzAxMDQxNTU5
+            NTlaMA8xDTALBgNVBAMMBGRpYWcwggGiMA0GCSqGSIb3DQEBAQUAA4IBjwAwggGK
+            AoIBgQDDwe/vS+uyOahra+S7cwa/V6DpOB8qpGIZXOFIW6JT6PwaVAMKvnFGRgJS
+            FKmu4yQ0zHTJ4WB3A6vCMGiPCKtxzBPwBvU70s+FcyGK/iYe4uX8b1Xa+7jdPHJb
+            4yxi5FF2XQmr82ICpW5MftRop9GPiwZ9Mxl4wD1hcYZt+CfsHKe316iLN+/zIH+f
+            qDUnE4ACd5GCtMlR0gy17NYcR9dwdIJzhHue038Q2IBFhlMlKZUxO5pUACmgrVO1
+            gON5VHOSRKU998WgFREkVqcYcs+fxA/Z+CrPWrjC/rsDVHLOA9kWqRm3TbpkJjhb
+            OwSFK3vPLcnbWw88K8Af1QufUSkoDg+Uyijk/uxLkr0hzuW9BCdejCfqCDrVPPhn
+            D7RZePcNu30HlWo9x9zA5/2D/TAPvJdY6QdIpEUCK+EuRcG++hC+rNy7yT0ULGga
+            MfwNopkrhkCRtJTH+g9WSULTIMOu0vA1bqL0DCKJ0JX+Bh4nQT5t1VFs3pI7v5Yr
+            3Ib+98UCAwEAAaNTMFEwHQYDVR0OBBYEFKc4mLMR/dBfO4GY7nq380+cQ+xBMB8G
+            A1UdIwQYMBaAFKc4mLMR/dBfO4GY7nq380+cQ+xBMA8GA1UdEwEB/wQFMAMBAf8w
+            DQYJKoZIhvcNAQELBQADggGBAKPjTx7W2NMs3wdu7A6+W2g0MZGqxPcGTVPp7hce
+            rnJ/Ng/YG3Z9xjuEZXvquZriMn0b06BNjjsC4gykFtXfycGDS4/p/rLTXaFreNJr
+            QUh4wKwF6jiNwj/MWW9LesJHAtX49vFsvQKhauOmVC9UnabrFMGjGeEgt5YMC62D
+            ejNrWygPqwgqRBg/MmsiBRv17cdf0mWgIcup0xCoX+0TGuLcta7YxYi2k0PIrNnq
+            w639FlFexTlFjHKUV/OmnNAs7w8Rpk6z1rbP/Y9G57SLeqhK1WoB9wagZKZi2NOK
+            b06MWMy9P6LcRgoONsyZ/8IuIV/G0VciZufYEkxnOaRuuUvvYiG0T5wPUNVwwIXb
+            vk74KiGU5f9mnUazlmm+BWs/B0BFOBrcNy8NlVKxqi/iYAmN3snDL84MBNUP7ywl
+            ZPELkTeeECij4hkWUXXzyfjaJ3MffjszGtV2Ybf6JOoIVi2f2ibDh/pccpW7Xwlt
+            hekpc8QVT8N92znrwZJnZTe1bQ==
+            -----END CERTIFICATE-----'
+            collect() {
+              redact() { sed -E 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/<email>/g; s/\+[0-9][0-9() -]{8,}[0-9]/<phone>/g; s/\b0[0-9]{9}\b/<phone>/g; s/(eyJ[A-Za-z0-9_-]+)[A-Za-z0-9._-]*/<jwt>/g; s#://[^/@ ]+@#://<creds>@#g'; }
+              h() { echo; echo "=== $1"; }
+              h system; uname -r; grep PRETTY /etc/os-release; uptime; nproc
+              h memory; free -m
+              h disk; df -hT -x tmpfs -x devtmpfs; df -i /
+              h top_memory; ps -eo pid,user,pcpu,pmem,etime,comm --sort=-pmem | head -12
+              h failed_units; systemctl --failed --no-legend --no-pager
+              h services; for s in nginx postgresql mysql docker fail2ban; do echo "$s: $(systemctl is-active $s)"; done
+              h listening; ss -tlnH | awk '{print $4}' | sort -u
+              h oom; journalctl -k --since "-30 days" --no-pager 2>/dev/null | grep -ciE "out of memory|oom-kill"
+              h updates; [ -f /var/run/reboot-required ] && echo "reboot required" || echo "no reboot flag"
+              h nginx; nginx -t; ls -l /etc/nginx/sites-enabled/; nginx -T 2>/dev/null | grep -E '^\s*(listen|server_name|ssl_certificate |proxy_pass|return)'
+              h certs; for c in /etc/letsencrypt/live/*/cert.pem; do [ -f "$c" ] && echo "$c $(openssl x509 -enddate -noout -in "$c")"; done
+              h nginx_errors; tail -n 20 /var/log/nginx/error.log | cut -c1-300 | redact
+              h node_pm2; export NVM_DIR="$HOME/.nvm"; [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh" >/dev/null; nvm use 20 >/dev/null; node -v
+              if pgrep -f "PM2.*God" >/dev/null; then timeout 20 pm2 list --no-color; else echo "pm2 daemon not running"; fi
+              h pm2_logs; for f in "$HOME"/.pm2/logs/lawyer-*.log; do [ -f "$f" ] || continue; echo "--- $f $(stat -c '%s bytes, modified %y' "$f")"; tail -n 25 "$f" | cut -c1-300 | redact; done
+              h http_local; for u in http://127.0.0.1:3000/api/ http://127.0.0.1:3001/ http://127.0.0.1/; do echo "$u $(curl -s -o /dev/null -m 10 -w '%{http_code} %{time_total}s' "$u")"; done
+              h repo; cd /var/www/attorney-site && export GIT_OPTIONAL_LOCKS=0 && git branch --show-current && git log -1 --format='%h %ci %s' && git status --short | head -20; ls -d backend/dist frontend/.output
+            }
+            CERT_FILE=$(mktemp)
+            trap 'rm -f "$CERT_FILE"' EXIT
+            printf '%s\n' "$DIAG_CERT" > "$CERT_FILE"
+            echo "DIAG-BEGIN"
+            collect 2>&1 </dev/null | openssl cms -encrypt -binary -aes-256-cbc -outform DER "$CERT_FILE" | base64 -w 76
+            echo "DIAG-END"
